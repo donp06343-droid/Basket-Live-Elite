@@ -1,0 +1,4 @@
+# Opcional: PaddleOCR 3.x + PP-StructureV3 (más preciso, ~1.5 GB de imagen y 2 GB de RAM)
+-r requirements.txt
+paddlepaddle>=3.0
+paddleocr>=3.0

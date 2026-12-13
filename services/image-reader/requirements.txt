@@ -1,0 +1,7 @@
+# Base (siempre): API + lectura liviana con modelos PP-OCR en ONNX
+fastapi>=0.110
+uvicorn>=0.27
+pillow>=10
+numpy>=1.26
+rapidocr_onnxruntime>=1.3
+pytesseract>=0.3.10

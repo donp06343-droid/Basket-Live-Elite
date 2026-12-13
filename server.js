@@ -5,6 +5,9 @@ const Database = require("better-sqlite3");
 const path = require("path");
 const fs = require("fs");
 const crypto = require("crypto");
+// Lector de capturas + motor de análisis (mismo código que corre en el navegador)
+const BLR = require("./public/reader.js");
+const BLA = require("./public/analysis.js");
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -27,7 +30,10 @@ const migrate = db.prepare("UPDATE matches SET share_id=?, updated_at=COALESCE(u
 for (const row of oldRows) migrate.run(crypto.randomBytes(9).toString("base64url"), row.id);
 
 app.use(helmet({ contentSecurityPolicy: false }));
-app.use(express.json({ limit: "2mb" }));
+// JSON: 2mb como siempre; solo /api/read-image acepta más (las capturas en base64 pesan).
+const jsonDefault = express.json({ limit: "2mb" });
+const jsonImage = express.json({ limit: "12mb" });
+app.use((req, res, next) => (req.path === "/api/read-image" ? jsonImage : jsonDefault)(req, res, next));
 app.use("/api/", rateLimit({ windowMs: 60_000, limit: 180, standardHeaders: "draft-7", legacyHeaders: false }));
 
 function auth(req, res, next) {
@@ -54,7 +60,8 @@ function slugifyTeam(name) {
 }
 
 app.get("/api/health", (_req, res) => {
-  res.json({ status: "online", version: "2.8", liveSharing: true, timestamp: new Date().toISOString() });
+  res.json({ status: "online", version: "2.9", liveSharing: true, timestamp: new Date().toISOString(),
+    imageReader: { configured: !!process.env.IMAGE_READER_URL, readerVersion: BLR.VERSION, analysisVersion: BLA.VERSION } });
 });
 
 app.get("/api/matches", auth, (_req, res) => {
@@ -248,6 +255,73 @@ app.post("/api/assistant", (req, res) => {
   res.json({ ok: true, tips, disclaimer: "" });
 });
 
+// ---------------------------------------------------------------------------
+// Lector Pro: lectura de capturas de apps de apuestas + análisis de cada partido.
+// Solo analiza y recomienda: no se conecta a ninguna casa de apuestas.
+// ---------------------------------------------------------------------------
+function analyzeOpts(body) {
+  const o = {};
+  const bank = Number(body && body.bankroll);
+  if (Number.isFinite(bank) && bank > 0) o.bankroll = bank;
+  const kf = Number(body && body.kellyFraction);
+  if (Number.isFinite(kf) && kf > 0 && kf <= 1) o.kellyFraction = kf;
+  return o;
+}
+function perMatchOpts(raw) {
+  const out = {};
+  if (!raw || typeof raw !== "object") return out;
+  for (const [id, v] of Object.entries(raw).slice(0, 50)) {
+    if (!v || typeof v !== "object") continue;
+    const o = {};
+    for (const k of ["elapsed", "minute", "paceTotal"]) if (Number.isFinite(Number(v[k])) && v[k] !== "" && v[k] != null) o[k] = Number(v[k]);
+    if (v.pre && Number(v.pre.home) > 1 && Number(v.pre.away) > 1) o.pre = { home: Number(v.pre.home), away: Number(v.pre.away) };
+    out[id] = o;
+  }
+  return out;
+}
+
+// POST /api/read-image  { image: dataURL|base64, engine?, analyze?, bankroll? }
+// Usa el servicio OCR opcional (IMAGE_READER_URL, ver services/image-reader). Si no está
+// configurado responde { ok:false, fallback:"browser" } y la app lee en el navegador.
+app.post("/api/read-image", async (req, res) => {
+  const url = (process.env.IMAGE_READER_URL || "").replace(/\/$/, "");
+  if (!url) return res.json({ ok: false, fallback: "browser", reason: "Sin IMAGE_READER_URL: lectura en el navegador." });
+  const image = req.body && req.body.image;
+  if (typeof image !== "string" || image.length < 100) return res.status(400).json({ ok: false, error: "Falta la imagen (base64)." });
+  const engine = ["auto", "paddle", "structure", "rapid", "tesseract", "vlm"].includes(req.body.engine) ? req.body.engine : "auto";
+  try {
+    const r = await fetch(url + "/read", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ image, engine }), signal: AbortSignal.timeout(90_000)
+    });
+    if (!r.ok) return res.json({ ok: false, fallback: "browser", reason: `Servicio OCR respondió ${r.status}.` });
+    const ocr = await r.json();
+    const tokens = BLR.mergeTokenSets(ocr.tokens || [], ocr.tokensSecondary || []);
+    let reading = BLR.parseTokens(tokens, { width: ocr.width, height: ocr.height, engine: ocr.engine + (ocr.tokensSecondary && ocr.tokensSecondary.length ? "+tesseract" : "") });
+    if (ocr.structured) reading = BLR.mergeResults(reading, BLR.normalizeResult(ocr.structured, { engine: ocr.engine }));
+    const out = { ok: true, reading, ocr: { engine: ocr.engine, ms: ocr.ms, tokens: tokens.length, errors: ocr.errors || {} } };
+    if (req.body.analyze) out.analyses = BLA.analyzeReading(reading, analyzeOpts(req.body), perMatchOpts(req.body.perMatch));
+    res.json(out);
+  } catch (e) {
+    res.json({ ok: false, fallback: "browser", reason: "Servicio OCR no disponible: " + String(e && e.message || e).slice(0, 120) });
+  }
+});
+
+// POST /api/analyze  { reading } o { tokens, width, height }  [+ bankroll, perMatch]
+// Analiza una lectura ya estructurada (la del navegador, la del servicio o un JSON propio).
+app.post("/api/analyze", (req, res) => {
+  const b = req.body || {};
+  let reading = b.reading;
+  if (!reading && Array.isArray(b.tokens)) reading = BLR.parseTokens(b.tokens, { width: b.width, height: b.height, engine: b.engine || "client" });
+  else if (reading && !reading.version) reading = BLR.normalizeResult(reading, { engine: "json" });
+  if (!reading || !Array.isArray(reading.matches)) return res.status(400).json({ ok: false, error: "Mandá reading (JSON del lector) o tokens con bbox." });
+  try {
+    res.json({ ok: true, reading, analyses: BLA.analyzeReading(reading, analyzeOpts(b), perMatchOpts(b.perMatch)) });
+  } catch (e) {
+    res.status(500).json({ ok: false, error: "Error de análisis: " + String(e && e.message || e).slice(0, 160) });
+  }
+});
+
 app.use(express.static(path.join(__dirname, "public"), {
   setHeaders(res, filePath) {
     if (filePath.endsWith(".js") || filePath.endsWith(".html"))
@@ -256,4 +330,4 @@ app.use(express.static(path.join(__dirname, "public"), {
 }));
 app.get("*", (_req, res) => res.sendFile(path.join(__dirname, "public", "index.html")));
 
-app.listen(PORT, "0.0.0.0", () => console.log("Basket Live Elite v2.8 on :" + PORT));
+app.listen(PORT, "0.0.0.0", () => console.log("Basket Live Elite v2.9 on :" + PORT));

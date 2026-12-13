@@ -1,12 +1,12 @@
 {
   "name": "basket-live-elite-cloud",
-  "version": "2.8.0",
+  "version": "2.9.0",
   "private": true,
   "description": "Pronóstico profesional en vivo, forma por API, moneyline live, OCR, Kelly",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "test": "node --test test/model.test.js"
+    "test": "node --test test/model.test.js test/reader.test.js test/analysis.test.js test/server.test.js"
   },
   "engines": {
     "node": ">=22.0.0 <23.0.0"

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#08111f">
-<title>Basket Live Elite v2.8</title>
+<title>Basket Live Elite v2.9</title>
 <style>
 :root{color-scheme:dark;--bg:#08111f;--panel:#111f33;--panel2:#0b192b;--line:#263b58;--text:#eaf2ff;--muted:#9db0ca;--blue:#2563eb;--cyan:#22d3ee;--green:#34d399;--red:#fb7185;--amber:#fbbf24}
 *{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 20% -10%,#1d426b 0,transparent 42%),var(--bg);color:var(--text);font:15px/1.45 system-ui,sans-serif}
@@ -48,11 +48,19 @@ input:focus,select:focus,textarea:focus{outline:2px solid #22d3ee88;border-color
 .scoreboard{box-shadow:inset 0 0 40px #22d3ee12}
 #ocrStatus.success{border-left:3px solid var(--green);padding-left:10px}
 .note b{color:#7dd3fc}
+/* Lector Pro */
+.lp-head{display:flex;justify-content:space-between;align-items:center;gap:8px;text-align:center}
+.lp-head b{flex:1}.lp-score{font-size:1.5rem;font-weight:800;color:var(--cyan);font-variant-numeric:tabular-nums;white-space:nowrap}
+.lp-mk td{text-align:left;font-size:.85rem;vertical-align:top}.lp-sel{display:inline-block;margin:0 10px 3px 0;white-space:nowrap}
+.lp-vals td,.lp-vals th{font-size:.8rem;padding:5px}.lp-ul{margin:0 0 6px;padding-left:18px;color:#c9ddf5;font-size:.88rem}
+.lp-tag{padding:2px 7px;border-radius:6px;font-size:.78rem;font-weight:700;white-space:nowrap}
+.lp-tag.enter{background:#065f46;color:#a7f3d0}.lp-tag.hold{background:#1e3a5f;color:#93c5fd}.lp-tag.no{background:#7f1d1d;color:#fecaca}
+details summary{cursor:pointer;color:#7dd3fc;margin:6px 0}
 </style>
 </head>
 <body>
 <header>
-<h1>🏀 Basket Live Elite <span class="small" style="color:var(--cyan);font-weight:500">v2.8</span></h1>
+<h1>🏀 Basket Live Elite <span class="small" style="color:var(--cyan);font-weight:500">v2.9</span></h1>
 <p>Marcador · OCR casas · Screen share · Kelly · Cash-out · Seguimiento vivo · Multi-deporte · Moneyline</p>
 </header>
 <main>
@@ -73,6 +81,7 @@ input:focus,select:focus,textarea:focus{outline:2px solid #22d3ee88;border-color
 <nav class="tabs">
 <button class="tab active" data-tab="game">Partido</button>
 <button class="tab" data-tab="capture">OCR</button>
+<button class="tab" data-tab="lector">Lector Pro</button>
 <button class="tab" data-tab="video">Pantalla</button>
 <button class="tab" data-tab="analysis">Análisis</button>
 <button class="tab" data-tab="kelly">Kelly</button>
@@ -135,6 +144,22 @@ input:focus,select:focus,textarea:focus{outline:2px solid #22d3ee88;border-color
 </div>
 <div class="actions"><button class="primary" id="applyOCR">Aplicar + modelo</button></div>
 </div>
+</section>
+<section id="lector" class="panel">
+<div class="card">
+<h2>🔎 Lector Pro · capturas de apps de apuestas</h2>
+<p class="muted">Subí una captura de Bet365, Betfair, Codere u otra (un partido o una lista). Leo equipos, marcador, tiempo y cuotas de cada partido, y analizo valor, Kelly, riesgos y escenarios. Solo analiza y recomienda: no apuesta por vos.</p>
+<label>Imagen<input id="lpInput" type="file" accept="image/png,image/jpeg,image/webp"></label>
+<img id="lpPreview" class="preview hidden" alt="">
+<div class="grid">
+<label>Lector<select id="lpEngine"><option value="auto">Automático (servidor si está, si no navegador)</option><option value="browser">Solo navegador (Tesseract.js)</option><option value="vlm">Servidor con IA visual (si está configurada)</option></select></label>
+</div>
+<div class="actions"><button id="lpRead" class="primary" disabled>Leer y analizar</button></div>
+<div class="progress"><i id="lpProgress"></i></div>
+<p id="lpStatus" class="status">Listo</p>
+<p class="small">Sin reloj en la captura el tiempo se estima y la confianza baja: cargá los minutos jugados o las cuotas pre-partido en cada partido para un análisis firme.</p>
+</div>
+<div id="lpResults"></div>
 </section>
 <section id="video" class="panel">
 <div class="card">
@@ -206,6 +231,9 @@ input:focus,select:focus,textarea:focus{outline:2px solid #22d3ee88;border-color
 </main>
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
 <script src="/model.js"></script>
+<script src="/reader.js"></script>
+<script src="/analysis.js"></script>
 <script src="/app.js"></script>
+<script src="/reader-ui.js"></script>
 </body>
 </html>
