@@ -6,7 +6,10 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "test": "node --test test/model.test.js test/reader.test.js test/analysis.test.js test/live-data.test.js test/server.test.js"
+    "test": "node --test test/model.test.js test/reader.test.js test/analysis.test.js test/live-data.test.js test/server.test.js",
+    "cf:dev": "npx wrangler@4 dev",
+    "cf:deploy": "npx wrangler@4 deploy",
+    "test:worker": "BLE_BASE=http://localhost:8787 node --test test/server.test.js"
   },
   "engines": {
     "node": ">=22.0.0 <23.0.0"

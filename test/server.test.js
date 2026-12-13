@@ -7,10 +7,12 @@ const os = require('node:os');
 const fs = require('node:fs');
 
 const PORT = 3900 + Math.floor(Math.random() * 500);
-const BASE = `http://127.0.0.1:${PORT}`;
+// BLE_BASE=http://localhost:8787 corre las mismas pruebas contra otra instancia (p. ej. wrangler dev del Worker).
+const BASE = process.env.BLE_BASE || `http://127.0.0.1:${PORT}`;
 let proc;
 
 test.before(async () => {
+  if (process.env.BLE_BASE) return;
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ble-test-'));
   const env = { ...process.env, PORT: String(PORT), DATA_DIR: dataDir };
   delete env.IMAGE_READER_URL; delete env.APP_TOKEN;

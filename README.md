@@ -35,6 +35,22 @@ npm test
 2. Environment (opcional): `API_SPORTS_KEY`, `SPORTSDB_KEY`. Sin ninguna, la fuente ESPN pública igual trae marcadores en vivo.
 3. Tras deploy: hard refresh del navegador.
 
+## Deploy (Cloudflare Workers, gratis)
+
+`worker/index.js` es la misma API que `server.js`, pensada para Workers:
+
+- `public/` se sirve como estático (Workers Assets) y `/api/*` lo atiende el Worker.
+- Los partidos compartidos (`/api/matches`, `/api/live/:id`) van a un Durable Object con SQLite. Entra en el plan gratis.
+- Las variables `API_SPORTS_KEY`, `SPORTSDB_KEY`, `IMAGE_READER_URL` y `APP_TOKEN` son opcionales. Se cargan con `npx wrangler secret put NOMBRE`.
+
+```bash
+npm run cf:dev        # local en http://localhost:8787
+npm run test:worker   # con cf:dev corriendo: mismas pruebas de integración contra el Worker
+npm run cf:deploy     # publica en https://basket-live-elite.<subdominio>.workers.dev
+```
+
+El OCR pesado (`services/image-reader`) no corre en Workers. Sin `IMAGE_READER_URL`, la lectura de capturas se hace en el navegador con tesseract.js.
+
 ## Instalar la app (PWA)
 
 Es una app web, no un ejecutable. Se instala desde el navegador:

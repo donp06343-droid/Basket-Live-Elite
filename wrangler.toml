@@ -1,0 +1,22 @@
+# Basket Live Elite en Cloudflare Workers (plan gratis). El servidor Node (server.js / Render) sigue igual.
+name = "basket-live-elite"
+main = "worker/index.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = true
+
+[[durable_objects.bindings]]
+name = "MATCHES"
+class_name = "MatchStore"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["MatchStore"]
+
+[observability]
+enabled = true
