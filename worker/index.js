@@ -1,5 +1,5 @@
 // Basket Live Elite en Cloudflare Workers (plan gratis): misma API que server.js.
-// - Estáticos (public/) por Workers Assets; /api/* lo atiende este Worker.
+// - Estáticos (public/) embebidos en el Worker (scripts/embed-public.mjs); /api/* lo atiende este Worker.
 // - Partidos compartidos (/api/matches, /api/live/:id) en un Durable Object con SQLite.
 // - Solo fuentes deportivas abiertas (ESPN público, TheSportsDB, SportScore, API-Sports opcional).
 //   No se conecta a casas de apuestas, no apuesta: analiza y avisa.
@@ -7,6 +7,7 @@ import { DurableObject } from 'cloudflare:workers';
 import BLR from '../public/reader.js';
 import BLA from '../public/analysis.js';
 import { createLiveData } from '../services/live-data.js';
+import PUBLIC_FILES from './public.gen.js';
 
 const VERSION = '2.9';
 const UA = { Accept: 'application/json', 'User-Agent': 'BasketLiveElite/2.9' };
@@ -346,8 +347,10 @@ export default {
       }
     }
     // Estáticos: JS/HTML sin caché (igual que server.js) y cabeceras de seguridad.
-    const res = await env.ASSETS.fetch(request);
-    const out = new Response(res.body, res);
+    const file = PUBLIC_FILES[url.pathname] || PUBLIC_FILES[url.pathname + '/index.html'] || (!/\.[a-z0-9]+$/i.test(url.pathname) ? PUBLIC_FILES['/index.html'] : null);
+    if (!file) return new Response('No encontrado', { status: 404, headers: SEC_HEADERS });
+    const bytes = Uint8Array.from(atob(file.b64), (c) => c.charCodeAt(0));
+    const out = new Response(request.method === 'HEAD' ? null : bytes, { headers: { 'Content-Type': file.type, 'Cache-Control': 'public, max-age=3600' } });
     for (const [k, v] of Object.entries(SEC_HEADERS)) out.headers.set(k, v);
     if (/\.(js|html)$/.test(url.pathname) || !/\.[a-z0-9]+$/i.test(url.pathname)) out.headers.set('Cache-Control', 'no-store, max-age=0');
     return out;

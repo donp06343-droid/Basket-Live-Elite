@@ -39,7 +39,7 @@ npm test
 
 `worker/index.js` es la misma API que `server.js`, pensada para Workers:
 
-- `public/` se sirve como estático (Workers Assets) y `/api/*` lo atiende el Worker.
+- `public/` se empaqueta dentro del Worker (`scripts/embed-public.mjs`, en cada deploy) y `/api/*` lo atiende el mismo Worker.
 - Los partidos compartidos (`/api/matches`, `/api/live/:id`) van a un Durable Object con SQLite. Entra en el plan gratis.
 - Las variables `API_SPORTS_KEY`, `SPORTSDB_KEY`, `IMAGE_READER_URL` y `APP_TOKEN` son opcionales. Se cargan con `npx wrangler secret put NOMBRE`.
 
