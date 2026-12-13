@@ -68,6 +68,14 @@ test('/api/analyze con datos por partido (reloj y cuotas pre-partido)', async ()
   assert.ok(a.recommendation.stakeAmount > 0 && a.recommendation.stakeAmount <= 2500);
 });
 
+test('/api/live-feed responde sin red (deporte sin fuente): estructura válida y señales array', async () => {
+  const r = await (await fetch(BASE + '/api/live-feed/zzz?bankroll=100000')).json();
+  assert.equal(r.ok, true);
+  assert.ok(Array.isArray(r.matches) && Array.isArray(r.signals) && Array.isArray(r.analyses));
+  assert.equal(r.matches.length, 0);
+  assert.ok(typeof r.disclaimer === 'string' && /no apuesta/i.test(r.disclaimer));
+});
+
 test('/api/analyze valida la entrada', async () => {
   assert.equal((await post('/api/analyze', {})).status, 400);
 });

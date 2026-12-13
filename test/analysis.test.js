@@ -17,8 +17,8 @@ test('analiza todos los partidos de las 3 capturas con reporte completo', () => 
     assert.equal(res.length, n, f);
     for (const a of res) {
       assert.ok(ACTIONS.includes(a.recommendation.action), a.title);
-      assert.equal(a.report.length, 11, a.title); // 10 secciones; la 2 va una por equipo
-      assert.match(a.report[10].title, /^10\. Recomendación/);
+      assert.ok(a.report.length >= 11, a.title); // secciones dinámicas; la 2 va una por equipo
+      assert.match(a.report[a.report.length - 1].title, /\d+\. Recomendación/);
       assert.ok(a.prediction.startsWith('Pronóstico'), a.title);
       assert.ok(['alta', 'media', 'baja'].includes(a.confidence.level));
       for (const v of a.values) {
@@ -74,4 +74,44 @@ test('primitivas: Shin, EV y Kelly', () => {
   assert.ok(Math.abs(BLA.evOf(0.55, 0, 2) - 0.1) < 1e-9);
   assert.ok(BLA.kelly(0.55, 0, 2, 0.25, 0.025) <= 0.025);
   assert.equal(BLA.kelly(0.4, 0, 2, 0.25, 0.025), 0);
+});
+
+test('NBA Nets vs Celtics: básquet con informe completo y recomendación honesta', () => {
+  const d = require('./fixtures/nba_nets_celtics.tokens.json');
+  const o = { width: d.width, height: d.height };
+  const r = BLR.mergeResults(BLR.parseTokens(BLR.mergeTokenSets(d.rapidocr, d.tesseract), o), BLR.parseTokens(d.tesseractPre, o));
+  const a = BLA.analyzeMatch(r.matches[0], { bankroll: 100000 });
+  assert.equal(a.sport, 'basketball');
+  assert.ok(a.report.some(s => /Marcha por período/.test(s.title)), 'sección de cuartos');
+  assert.ok(a.report.some(s => /Lectura con y sin cuotas/.test(s.title)), 'sección con/sin cuotas');
+  assert.ok(a.report.some(s => /Intangibles/.test(s.title)), 'sección intangibles');
+  assert.ok(a.values.some(v => /o más/.test(v.selection)), 'analiza la escalera de puntos');
+  // sin cuotas pre-partido no debería recomendar entrar (preserva bankroll)
+  assert.notEqual(a.recommendation.action, 'APOSTAR');
+  assert.equal(a.recommendation.stakePct, 0);
+});
+
+test('screen() es estricto: sin APOSTAR no hay señales; con una jugada de valor, sí', () => {
+  const d = require('./fixtures/ncaa_1.tokens.json');
+  const o = { width: d.width, height: d.height };
+  const read = BLR.mergeResults(BLR.parseTokens(d.tesseract, o), BLR.parseTokens(d.tesseractPre, o));
+  const plain = BLA.analyzeReading(read, { bankroll: 100000 });
+  assert.equal(BLA.screen(plain).length, 0, 'sin info propia, ninguna señal');
+  const pep = read.matches.find(m => m.home.name.startsWith('Pepperdine'));
+  const strong = BLA.analyzeMatch(pep, { bankroll: 100000, elapsed: 34, pre: { home: 1.6, away: 2.4 } });
+  const sig = BLA.screen([strong]);
+  assert.equal(sig.length, 1);
+  assert.equal(sig[0].selection, strong.recommendation.selection);
+  assert.ok(sig[0].why.includes('Valor'));
+});
+
+test('exitSignal: cierra si la selección ya no está, mantiene si sigue con valor', () => {
+  const d = require('./fixtures/nba_nets_celtics.tokens.json');
+  const o = { width: d.width, height: d.height };
+  const r = BLR.mergeResults(BLR.parseTokens(BLR.mergeTokenSets(d.rapidocr, d.tesseract), o), BLR.parseTokens(d.tesseractPre, o));
+  const cur = BLA.analyzeMatch(r.matches[0], { bankroll: 100000 });
+  const v = cur.values.find(x => /o más/.test(x.selection));
+  assert.equal(BLA.exitSignal({ key: 'zzz', selection: 'no existe', odds: 2 }, cur).signal, 'cerrar');
+  const keep = BLA.exitSignal({ key: v.key, selection: v.selection, odds: 2.2, pModel: 0.5 }, cur);
+  assert.ok(['mantener', 'tomar_ganancia'].includes(keep.signal));
 });

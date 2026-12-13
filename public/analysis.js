@@ -19,7 +19,7 @@
   const BLM = root.BLM || (typeof require === 'function' ? require('./model.js') : null);
   if (!BLM) throw new Error('analysis.js necesita model.js cargado antes');
 
-  const VERSION = '1.0';
+  const VERSION = '1.1';
   const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
   const pct = (x, d = 1) => (x > 0.995 && x < 1 ? '>99%' : x < 0.005 && x > 0 ? '<1%' : `${(x * 100).toFixed(d)}%`);
   const pp = x => `${x >= 0 ? '+' : ''}${(x * 100).toFixed(1)} pp`;
@@ -78,6 +78,7 @@
     const pts = m.score ? m.score.home + m.score.away : 0;
     const per = m.clock && m.clock.period ? Math.min(m.clock.period, periods) : null;
     if (Number.isFinite(opts.elapsed)) return { G, L, periods, elapsed: clamp(opts.elapsed, 0, G), known: true, source: 'ingresado' };
+    if (m.clock && Number.isFinite(m.clock.elapsed)) return { G, L, periods, elapsed: clamp(m.clock.elapsed, 0, G), known: true, source: 'tiempo jugado de la captura' };
     if (m.clock && m.clock.halftime) return { G, L, periods, elapsed: G / 2, known: true, source: 'descanso' };
     if (m.clock && Number.isFinite(m.clock.minute)) return { G, L, periods, elapsed: clamp(m.clock.minute, 0, G), known: true, source: 'reloj' };
     if (m.clock && m.clock.clock && per) {
@@ -107,7 +108,9 @@
     const H = m.home.name, A = m.away.name;
     const live = !!m.score && m.status !== 'prematch';
     const sh = m.score ? m.score.home : 0, sa = m.score ? m.score.away : 0, pts = sh + sa, diff = sh - sa;
-    const ml = m.markets.find(k => (k.type === 'moneyline' || k.type === '1x2') && !k.special && k.selections.some(s => s.key === 'home') && k.selections.some(s => s.key === 'away'));
+    const mlCands = m.markets.filter(k => (k.type === 'moneyline' || k.type === '1x2') && !k.special && k.selections.some(s => s.key === 'home') && k.selections.some(s => s.key === 'away'));
+    const ml = mlCands.find(k => k.type === 'moneyline') || mlCands.find(k => !k.selections.some(s => s.key === 'draw')) || mlCands[0] || null;
+    const reg1x2 = mlCands.find(k => k !== ml && k.selections.some(s => s.key === 'draw')) || null;
     const tot = m.markets.find(k => k.type === 'total' && !k.special && k.selections.some(s => s.key === 'over' || s.key === 'under'));
     const totLine = tot ? (tot.line != null ? tot.line : (tot.selections.find(s => s.line != null) || {}).line) : null;
     const paceTotal = o.paceTotal || lg.total;
@@ -151,6 +154,19 @@
       values.push(val('Ganador', `Gana ${H}`, mk.h, pH, 0, mk.probs[0]));
       values.push(val('Ganador', `Gana ${A}`, mk.a, 1 - pH, 0, mk.probs[1]));
     }
+    // 1X2 reglamentario (básquet): el empate manda a prórroga; es un mercado de nicho, no guía la recomendación
+    if (reg1x2) {
+      const h = reg1x2.selections.find(s => s.key === 'home'), a = reg1x2.selections.find(s => s.key === 'away'), d = reg1x2.selections.find(s => s.key === 'draw');
+      if (h && a && d) {
+        const sh3 = shin([h.odds, a.odds, d.odds]);
+        const otBase = 0.07, closeness = 1 - Math.min(1, Math.abs(diff) / Math.max(rem, 1) / 2);
+        const pDraw = clamp(otBase * (0.5 + closeness) * (live ? clamp(rem / (G / 2), 0.3, 1.4) : 1), 0.01, 0.16);
+        const base = pMk != null ? pMk : pModel;
+        values.push({ ...val('1X2 reglamentario', `Gana ${H} en reglamentario`, h, base * (1 - pDraw), 0, sh3.probs[0]), special: true });
+        values.push({ ...val('1X2 reglamentario', `Gana ${A} en reglamentario`, a, (1 - base) * (1 - pDraw), 0, sh3.probs[1]), special: true });
+        values.push({ ...val('1X2 reglamentario', 'Empate reglamentario (a prórroga)', d, pDraw, 0, sh3.probs[2]), special: true });
+      }
+    }
     let pOverModel = null, totInfo = null;
     if (tot && totLine != null) {
       const ov = tot.selections.find(s => s.key === 'over'), un = tot.selections.find(s => s.key === 'under');
@@ -162,6 +178,28 @@
       if (ov) values.push(val('Total', `Más de ${totLine}`, ov, pO, tp.push, mkO));
       if (un) values.push(val('Total', `Menos de ${totLine}`, un, pU, tp.push, 1 - mkO));
       totInfo = { line: totLine, pOverModel: tp.over, pOverMarket: mkO };
+    }
+    // escalera de puntos por equipo ("Equipo N anotará X puntos — Sí/No")
+    const ttMarkets = m.markets.filter(k => k.type === 'team_total' && !k.special);
+    const teamProj = { home: (proj.proj + projMargin) / 2, away: (proj.proj - projMargin) / 2 };
+    const sdTeam = Math.max(3, proj.sd / Math.SQRT2);
+    const ladderInfo = [];
+    for (const k of ttMarkets) {
+      const side = k.team === 'away' ? 'away' : 'home';
+      const who = side === 'home' ? H : A, mu = teamProj[side];
+      const byLine = {};
+      for (const sel of k.selections) { if (sel.line == null || sel.locked) continue; (byLine[sel.line] = byLine[sel.line] || {})[sel.key] = sel; }
+      let bestLine = null, bestGap = Infinity;
+      for (const lineStr of Object.keys(byLine)) {
+        const line = +lineStr, pair = byLine[lineStr];
+        const pOver = 1 - BLM.Phi((line - 0.5 - mu) / sdTeam); // "N o más" → P(final ≥ N)
+        const near = Math.abs(line - mu) <= 1.8 * sdTeam;
+        const mp = pair.over && pair.under ? shin([pair.over.odds, pair.under.odds]).probs : null;
+        if (pair.over) values.push({ ...val(`Puntos ${who}`, `${who}: ${line} o más`, pair.over, pOver, 0, mp ? mp[0] : 0.96 / pair.over.odds), special: !near });
+        if (pair.under) values.push({ ...val(`Puntos ${who}`, `${who}: menos de ${line}`, pair.under, 1 - pOver, 0, mp ? mp[1] : 0.96 / pair.under.odds), special: !near });
+        const gap = Math.abs(line - mu); if (gap < bestGap) { bestGap = gap; bestLine = line; }
+      }
+      if (bestLine != null) ladderInfo.push(`${who}: puntos proyectados ${mu.toFixed(0)} ± ${sdTeam.toFixed(0)}. Línea más cercana de la escalera: ${bestLine} (P de llegar ${pct(1 - BLM.Phi((bestLine - 0.5 - mu) / sdTeam), 0)}).`);
     }
 
     // ---- confianza
@@ -197,9 +235,18 @@
     if (independent && pMk != null && Math.abs(pModel - pMk) > 0.3) sanity.push(`Modelo (${pct(pModel, 0)}) y mercado (${pct(pMk, 0)}) discrepan demasiado: el mercado puede saber algo (lesión, expulsión, reloj distinto).`);
     risks.push(...sanity);
     const psych = psychology();
+    const quarter = [];
+    if (m.periodScores && m.periodScores.length) {
+      m.periodScores.forEach((p2, i) => { const d2 = p2[0] - p2[1]; quarter.push(`${i + 1}º período: ${H} ${p2[0]}–${p2[1]} ${A} (${d2 === 0 ? 'igualado' : `${d2 > 0 ? H : A} +${Math.abs(d2)}`})`); });
+      const wins = { h: 0, a: 0 }; m.periodScores.forEach(p2 => { if (p2[0] > p2[1]) wins.h++; else if (p2[1] > p2[0]) wins.a++; });
+      quarter.push(`Períodos ganados: ${H} ${wins.h} · ${A} ${wins.a}. El último lo ganó ${(() => { const l = m.periodScores[m.periodScores.length - 1]; return l[0] === l[1] ? 'nadie' : l[0] > l[1] ? H : A; })()} (inercia actual).`);
+    }
+    const intangibles = intangiblesList();
+    const oddsCompare = oddsCompareList();
+    if (ladderInfo.length) projection.push(...ladderInfo);
     const fav = pModel >= 0.5 ? H : A;
     const prediction = `Pronóstico: gana ${fav} (${pct(Math.max(pModel, 1 - pModel), 0)}) · total ~${proj.proj.toFixed(0)} pts${totLine != null ? ` (${proj.proj > totLine ? 'por encima' : 'por debajo'} de ${totLine})` : ''}`;
-    return finish({ sport: 'basketball', m, o, values, conf, independent, clockKnown: t.known, sane: !sanity.length, situation, teams, projection, scen, risks, psych, prediction,
+    return finish({ sport: 'basketball', m, o, values, conf, independent, clockKnown: t.known, sane: !sanity.length, situation, teams, projection, scen, risks, psych, prediction, quarter, intangibles, oddsCompare,
       extra: { elapsed: el, elapsedKnown: t.known, elapsedRange: t.range || null, G, pHome: pModel, pScoreOnly: pScore, projTotal: proj.proj, projMargin, impliedPreSpread: implied != null ? spreadPre : null, league: lg.name } });
 
     function val(market, name, sel, p, push, pMarket) {
@@ -215,7 +262,14 @@
           if (el >= 6 && other / Math.max(el, .5) > ppmRef * 1.12) arr.push('Le están anotando por encima de lo normal: debilidad defensiva hoy.');
         }
         if (mk) arr.push(`Mercado en vivo: ${pct(side === 'home' ? mk.probs[0] : mk.probs[1])} de ganar (cuota ${side === 'home' ? mk.h.odds : mk.a.odds})`);
-        if (o.ctx && o.ctx[side] && o.ctx[side].form) arr.push(`Forma reciente: ${o.ctx[side].form}`);
+        const c = o.ctx && o.ctx[side];
+        if (c) {
+          if (c.record) arr.push(`Récord ${c.record}${c.homeAway ? ` (${side === 'home' ? 'local' : 'visitante'} ${c.homeAway})` : ''}${c.streak ? ` · racha ${c.streak}` : ''}`);
+          if (c.last10) arr.push(`Últimos 10: ${c.last10}`);
+          if (Number.isFinite(c.pointsForAvg) && Number.isFinite(c.pointsAgainstAvg)) arr.push(`Promedios temporada: anota ${c.pointsForAvg.toFixed(1)} · recibe ${c.pointsAgainstAvg.toFixed(1)}`);
+          if (c.injuries && c.injuries.length) arr.push(`Bajas: ${c.injuries.slice(0, 4).join(', ')}`);
+          if (c.form) arr.push(`Forma reciente: ${c.form}`);
+        }
         if (POPULAR.test(lower(name))) arr.push('Equipo de mucho público: su cuota suele venir algo más corta de lo justo.');
       };
       const ref = paceTotal / G / 2;
@@ -250,6 +304,30 @@
       if (m.home.truncated || m.away.truncated) r.push('Nombres cortados: confirmá que es el partido correcto antes de cualquier decisión.');
       if ((m.confidence || 1) < 0.8) r.push('Lectura de la imagen con confianza baja: revisá cuotas y marcador.');
       return r;
+    }
+    function intangiblesList() {
+      const out = [];
+      const ch = o.ctx && o.ctx.home, ca = o.ctx && o.ctx.away;
+      if (ch && ca && Number.isFinite(ch.restDays) && Number.isFinite(ca.restDays) && ch.restDays !== ca.restDays) {
+        out.push(`Descanso: ${H} ${ch.restDays}d vs ${A} ${ca.restDays}d. Piernas más frescas para ${ch.restDays > ca.restDays ? H : A}.`);
+      }
+      if ((ch && ch.restDays === 0) || (ca && ca.restDays === 0)) out.push(`${ch && ch.restDays === 0 ? H : A} juega en back-to-back: suele caer el ritmo y la defensa en el cierre.`);
+      out.push(`Localía: ${H} juega en casa (ventaja típica ~2-3 pts, ya incluida en el modelo).`);
+      if ((ch && ch.injuries && ch.injuries.length) || (ca && ca.injuries && ca.injuries.length)) out.push('Hay bajas reportadas: pesan más en cierres ajustados y en el total.');
+      out.push(`Clima del partido: ${mom.mood.replace('_', ' ')}${mom.closeLate ? ' · definición pareja, muy emocional' : ''}${mom.blowout ? ' · diferencia amplia, posible relajación' : ''}.`);
+      if (POPULAR.test(lower(H)) || POPULAR.test(lower(A))) out.push('Partido mediático: más presión y público, y precio recreativo cargado hacia el favorito.');
+      if (!o.ctx) out.push('Sin contexto de temporada cargado (récords, bajas, descanso): se analiza con marcador y mercado. Con datos en vivo conectados se enriquece.');
+      return out;
+    }
+    function oddsCompareList() {
+      const out = [];
+      out.push(`Sin mirar cuotas (solo modelo): gana ${pModel >= 0.5 ? H : A} ${pct(Math.max(pModel, 1 - pModel))}, total proyectado ~${proj.proj.toFixed(0)} pts.`);
+      if (mk) out.push(`Con las cuotas (mercado en vivo, sin margen): ${H} ${pct(mk.probs[0])} · ${A} ${pct(mk.probs[1])}.`);
+      else out.push('Con las cuotas: no hay mercado de ganador legible en la captura.');
+      if (totInfo) out.push(`Total: el modelo ve ${pct(totInfo.pOverModel)} de Más de ${totInfo.line}; el mercado, ${pct(totInfo.pOverMarket)}.`);
+      if (mk && independent) out.push(`Desacuerdo modelo–mercado en el ganador: ${pp(pModel - mk.probs[0])} (${Math.abs(pModel - mk.probs[0]) > 0.06 ? 'aprovechable' : 'mínimo'}).`);
+      else if (mk) out.push('Sin cuotas pre-partido, el modelo se apoya en el mismo mercado: no es una opinión independiente.');
+      return out;
     }
     function psychology() {
       const p = [];
@@ -487,19 +565,22 @@
       `${pick.selection}: Kelly ¼ = ${pct(pick.kellyPct, 2)} del bankroll${stakeAmount != null && action === 'APOSTAR' ? ` (${stakeAmount.toLocaleString('es-AR')} ARS)` : ''}`,
       action === 'APOSTAR' ? `Tope por regla: ${pct(o.maxStakePct, 1)} del bankroll` : 'Stake recomendado hoy: 0 (no se cumplen las reglas de entrada).'
     ] : ['Sin selección.'];
-    const report = [
-      { title: '1. Situación actual', bullets: x.situation },
-      { title: `2. Análisis por equipo · ${H}`, bullets: x.teams.home.length ? x.teams.home : ['Sin datos.'] },
-      { title: `2. Análisis por equipo · ${A}`, bullets: x.teams.away.length ? x.teams.away : ['Sin datos.'] },
-      { title: '3. Proyección de total y resultado', bullets: x.projection },
-      { title: '4. Valor vs cuotas (EV)', bullets: valueBullets },
-      { title: '5. Kelly y stake', bullets: kellyBullets },
-      { title: `6. Confianza: ${x.conf.level} (${x.conf.score}/100)`, bullets: x.conf.reasons },
-      { title: '7. Riesgos principales', bullets: x.risks.length ? x.risks : ['Sin riesgos especiales detectados.'] },
-      { title: '8. Escenarios posibles', bullets: x.scen.length ? x.scen : ['Sin escenarios (faltan datos).'] },
-      { title: '9. Psicología del mercado', bullets: x.psych.length ? x.psych : ['Sin señales.'] },
-      { title: `10. Recomendación: ${action}`, bullets: [...(x.prediction ? [x.prediction] : []), text, ...why] }
-    ];
+    const sections = [];
+    sections.push({ title: 'Situación actual', bullets: x.situation });
+    if (x.quarter && x.quarter.length) sections.push({ title: 'Marcha por período', bullets: x.quarter });
+    sections.push({ title: `Contexto y análisis · ${H}`, bullets: x.teams.home.length ? x.teams.home : ['Sin datos.'] });
+    sections.push({ title: `Contexto y análisis · ${A}`, bullets: x.teams.away.length ? x.teams.away : ['Sin datos.'] });
+    if (x.intangibles && x.intangibles.length) sections.push({ title: 'Intangibles y emociones', bullets: x.intangibles });
+    sections.push({ title: 'Proyección de total y resultado', bullets: x.projection });
+    if (x.oddsCompare && x.oddsCompare.length) sections.push({ title: 'Lectura con y sin cuotas', bullets: x.oddsCompare });
+    sections.push({ title: 'Valor vs cuotas (EV)', bullets: valueBullets });
+    sections.push({ title: 'Kelly y stake', bullets: kellyBullets });
+    sections.push({ title: `Confianza: ${x.conf.level} (${x.conf.score}/100)`, bullets: x.conf.reasons });
+    sections.push({ title: 'Riesgos principales', bullets: x.risks.length ? x.risks : ['Sin riesgos especiales detectados.'] });
+    sections.push({ title: 'Escenarios posibles', bullets: x.scen.length ? x.scen : ['Sin escenarios (faltan datos).'] });
+    sections.push({ title: 'Psicología del mercado', bullets: x.psych.length ? x.psych : ['Sin señales.'] });
+    sections.push({ title: `Recomendación: ${action}`, bullets: [...(x.prediction ? [x.prediction] : []), text, ...why] });
+    const report = sections.map((sec, i) => ({ title: `${i + 1}. ${sec.title}`, bullets: sec.bullets }));
     return {
       version: VERSION, matchId: m.id, sport: x.sport, title: `${H} vs ${A}`,
       prediction: x.prediction || null,
@@ -527,7 +608,61 @@
     return (reading && reading.matches || []).map(m => analyzeMatch(m, { ...(opts || {}), ...((perMatch || {})[m.id] || {}) }));
   }
 
-  const api = { VERSION, DEFAULTS, shin, evOf, kelly, fitLambdas, soccerProbs, impliedPre, analyzeMatch, analyzeReading };
+  /**
+   * Filtro estricto estilo "señales" (una tarjeta por partido que vale la pena). Un partido
+   * entra solo si su mejor jugada es APOSTAR (ya pasó EV, ventaja, cuota, confianza y cordura)
+   * y además supera umbrales propios de la vista. Devuelve las señales ordenadas por EV, cada
+   * una con una línea que explica por qué. opts: { signalMinEv, signalMinStake, signalMinConf }.
+   */
+  const CONF_RANK = { baja: 0, media: 1, alta: 2 };
+  function screen(analyses, opts) {
+    const o = opts || {};
+    const minEv = o.signalMinEv != null ? o.signalMinEv : 0.06;
+    const minStake = o.signalMinStake != null ? o.signalMinStake : 0.005;
+    const minConf = o.signalMinConf || 'media';
+    const out = [];
+    for (const a of (analyses || [])) {
+      const r = a && a.recommendation;
+      if (!r || r.action !== 'APOSTAR') continue;
+      if (!(r.ev >= minEv)) continue;
+      if (!(r.stakePct >= minStake)) continue;
+      if (CONF_RANK[a.confidence.level] < CONF_RANK[minConf]) continue;
+      out.push({
+        matchId: a.matchId, title: a.title, sport: a.sport,
+        selection: r.selection, odds: r.odds, ev: r.ev, stakePct: r.stakePct, stakeAmount: r.stakeAmount,
+        confidence: a.confidence.level, confScore: a.confidence.score,
+        why: `Valor ${pct(r.ev)} en ${r.selection} @ ${r.odds} · ventaja real sobre el mercado · confianza ${a.confidence.level} · stake sugerido ${pct(r.stakePct, 2)} del bankroll.`,
+        analysis: a
+      });
+    }
+    return out.sort((x, y) => y.ev - x.ev);
+  }
+
+  /**
+   * Señal de salida para un partido ya "seguido". entry: foto al entrar
+   * { key, selection, odds, pModel, ev }. current: re-análisis de ahora (analyzeMatch).
+   * Devuelve { signal: 'mantener'|'tomar_ganancia'|'cortar'|'cerrar', reason, pNow, evNow }.
+   * Siempre es recomendación, nunca una apuesta automática.
+   */
+  function exitSignal(entry, current) {
+    if (!entry || !current) return { signal: 'mantener', reason: 'Sin datos para comparar.' };
+    const v = (current.values || []).find(x => (entry.key && x.key === entry.key && x.selection === entry.selection) || x.selection === entry.selection) ||
+              (current.values || []).find(x => entry.key && x.key === entry.key);
+    if (!v) return { signal: 'cerrar', reason: 'Esa selección ya no aparece en el mercado: cerrá o revisá manualmente.', pNow: null, evNow: null };
+    const pNow = v.pModel, evAtEntry = evOf(pNow, v.pPush, entry.odds), evNow = v.ev;
+    const dP = pNow - (entry.pModel != null ? entry.pModel : pNow);
+    const shortened = entry.odds && v.odds && (entry.odds - v.odds) / entry.odds > 0.12; // el mercado te alcanzó
+    if (current.recommendation && current.model && current.model.elapsed != null && current.model.G && current.model.elapsed >= current.model.G - 0.5)
+      return { signal: 'cerrar', reason: 'El partido terminó (o casi): cerrá la posición.', pNow, evNow };
+    if (current.model && current.sane === false) return { signal: 'cortar', reason: 'Los datos del partido se volvieron dudosos (modelo y mercado muy separados): cortá y revisá.', pNow, evNow };
+    if (pNow >= 0.88) return { signal: 'tomar_ganancia', reason: `Probabilidad muy alta (${pct(pNow)}): asegurá la ganancia si podés (cash out) en vez de arriesgar el cierre.`, pNow, evNow };
+    if (shortened && dP >= -0.03) return { signal: 'tomar_ganancia', reason: `El mercado te alcanzó: la cuota bajó de ${entry.odds} a ${v.odds}. El valor ya se realizó.`, pNow, evNow };
+    if (evAtEntry <= 0 && dP < -0.05) return { signal: 'cortar', reason: `El valor se dio vuelta: el modelo bajó a ${pct(pNow)} y a tu cuota ${entry.odds} ya no hay EV. Cortá la pérdida.`, pNow, evNow };
+    if (dP <= -0.1) return { signal: 'cortar', reason: `Tu probabilidad cayó ${pp(dP)} desde que entraste: el partido se te puso en contra.`, pNow, evNow };
+    return { signal: 'mantener', reason: `Sigue con valor: modelo ${pct(pNow)} a tu cuota ${entry.odds} (EV ${pct(evAtEntry)}). Mantené y seguí el próximo cambio.`, pNow, evNow };
+  }
+
+  const api = { VERSION, DEFAULTS, shin, evOf, kelly, fitLambdas, soccerProbs, impliedPre, analyzeMatch, analyzeReading, screen, exitSignal };
   root.BLA = api;
   if (typeof module !== 'undefined') module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

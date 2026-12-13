@@ -112,3 +112,38 @@ test('toLegacyInputs: mitades NCAA pasan al formulario clásico de 4 períodos',
   assert.equal(L.period, '3');
   assert.equal(L.lineTotal, 136.5); assert.equal(L.oddsOver, 1.95); assert.equal(L.oddsUnder, 1.795);
 });
+
+test('NBA (detalle, estilo 1xBet): Nets vs Celtics con reloj, cuartos y escalera de puntos', () => {
+  const d = fx('nba_nets_celtics');
+  // Lectura de producción: servicio PP-OCR + pasada preprocesada del navegador (como la app).
+  const r = BLR.mergeResults(serviceReading(d), BLR.parseTokens(d.tesseractPre, opts(d)));
+  assert.equal(r.layout, 'detail');
+  assert.equal(r.matches.length, 1);
+  const m = r.matches[0];
+  assert.equal(m.sport, 'basketball'); // no confundir el "1X2" con fútbol
+  assert.equal(m.home.name, 'Brooklyn Nets');
+  assert.equal(m.away.name, 'Boston Celtics');
+  assert.deepEqual(m.score, { home: 64, away: 58 });
+  assert.equal(m.clock.period, 3);
+  assert.equal(m.clock.elapsed, 28.9); // "time elapsed 28:54" es el reloj, no un segundo partido
+  assert.deepEqual(m.periodScores, [[29, 23], [26, 24], [9, 11]]);
+  assert.deepEqual(m.format, { periods: 4, periodLength: 12, label: '4x12' });
+  const ml = m.markets.find(k => k.type === 'moneyline');
+  assert.ok(ml && ml.selections.find(s => s.key === 'home') && ml.selections.find(s => s.key === 'away'));
+  const tt = m.markets.find(k => k.type === 'team_total');
+  assert.ok(tt, 'escalera "Equipo 2 anotará N puntos"');
+  assert.equal(tt.team, 'away');
+  assert.ok(tt.selections.some(s => s.line != null), 'la escalera trae líneas de puntos');
+  // la pasada de navegador sola (siempre disponible) igual reconoce el partido y el marcador
+  const br = browserReading(d);
+  assert.equal(br.matches[0].sport, 'basketball');
+  assert.deepEqual(br.matches[0].score, { home: 64, away: 58 });
+});
+
+test('NBA: la pasada de servicio (PP-OCR + Tesseract) también encuentra el partido', () => {
+  const d = fx('nba_nets_celtics');
+  const r = serviceReading(d);
+  assert.equal(r.matches.length, 1);
+  assert.equal(r.matches[0].sport, 'basketball');
+  assert.deepEqual(r.matches[0].score, { home: 64, away: 58 });
+});

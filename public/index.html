@@ -4,6 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#08111f">
+<link rel="manifest" href="/manifest.json">
+<link rel="icon" href="/favicon.png" type="image/png">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Basket Live Elite">
+<meta name="mobile-web-app-capable" content="yes">
 <title>Basket Live Elite v2.9</title>
 <style>
 :root{color-scheme:dark;--bg:#08111f;--panel:#111f33;--panel2:#0b192b;--line:#263b58;--text:#eaf2ff;--muted:#9db0ca;--blue:#2563eb;--cyan:#22d3ee;--green:#34d399;--red:#fb7185;--amber:#fbbf24}
@@ -81,6 +87,7 @@ details summary{cursor:pointer;color:#7dd3fc;margin:6px 0}
 <nav class="tabs">
 <button class="tab active" data-tab="game">Partido</button>
 <button class="tab" data-tab="capture">OCR</button>
+<button class="tab" data-tab="senales">🎯 Señales</button>
 <button class="tab" data-tab="lector">Lector Pro</button>
 <button class="tab" data-tab="video">Pantalla</button>
 <button class="tab" data-tab="analysis">Análisis</button>
@@ -145,6 +152,7 @@ details summary{cursor:pointer;color:#7dd3fc;margin:6px 0}
 <div class="actions"><button class="primary" id="applyOCR">Aplicar + modelo</button></div>
 </div>
 </section>
+<section id="senales" class="panel"><div class="card muted">Cargando señales…</div></section>
 <section id="lector" class="panel">
 <div class="card">
 <h2>🔎 Lector Pro · capturas de apps de apuestas</h2>
@@ -235,5 +243,15 @@ details summary{cursor:pointer;color:#7dd3fc;margin:6px 0}
 <script src="/analysis.js"></script>
 <script src="/app.js"></script>
 <script src="/reader-ui.js"></script>
+<script src="/signals-ui.js"></script>
+<script>
+/* PWA: registra el service worker para que la app se pueda instalar y abrir sin conexión.
+   No toca ningún dato ni ninguna apuesta; sólo guarda la interfaz en caché. */
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", function () {
+    navigator.serviceWorker.register("/sw.js").catch(function (e) { console.warn("SW no registrado", e); });
+  });
+}
+</script>
 </body>
 </html>

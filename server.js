@@ -8,6 +8,7 @@ const crypto = require("crypto");
 // Lector de capturas + motor de análisis (mismo código que corre en el navegador)
 const BLR = require("./public/reader.js");
 const BLA = require("./public/analysis.js");
+const { createLiveData } = require("./services/live-data.js");
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -58,6 +59,10 @@ function slugifyTeam(name) {
   return String(name || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")
     .replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").replace(/-f$|-women$|-femenino$/g, "");
 }
+
+// Carga de datos en vivo multi-fuente (fuentes abiertas, con respaldo y caché). No usa casas
+// de apuestas; si todas las fuentes fallan, la app sigue con capturas (fuente siempre disponible).
+const liveData = createLiveData({ apiSportsKey: process.env.API_SPORTS_KEY, sportsDbKey: process.env.SPORTSDB_KEY });
 
 app.get("/api/health", (_req, res) => {
   res.json({ status: "online", version: "2.9", liveSharing: true, timestamp: new Date().toISOString(),
@@ -233,6 +238,30 @@ app.get("/api/search-teams", async (req, res) => {
     const data = await r.json();
     res.json({ ok: true, teams: (data.response || []).slice(0, 12).map(t => ({ id: t.id, name: t.name, country: t.country?.name, logo: t.logo })) });
   } catch (e) { res.json({ ok: false, teams: [], error: String(e.message || e) }); }
+});
+
+// Partidos en vivo desde fuentes abiertas, ya analizados y filtrados (vista "señales").
+// Solo análisis y aviso: la app no apuesta ni entra a ninguna casa de apuestas.
+app.get("/api/live-feed/:sport", async (req, res) => {
+  try {
+    const bankroll = Math.max(0, Number(req.query.bankroll) || 0);
+    const r = await liveData.getScoreboard(req.params.sport, { force: req.query.force === "1" });
+    const wantAnalyze = req.query.analyze !== "0";
+    const analyses = wantAnalyze ? r.matches.map(m => { try { return BLA.analyzeMatch(m, { bankroll }); } catch (e) { return null; } }).filter(Boolean) : [];
+    const signals = wantAnalyze ? BLA.screen(analyses, {
+      signalMinEv: req.query.minEv != null ? Number(req.query.minEv) : undefined,
+      signalMinConf: req.query.minConf || undefined
+    }) : [];
+    res.json({
+      ok: true, sport: liveData.normSport(req.params.sport), source: r.source, stale: !!r.stale, cached: !!r.cached,
+      providersTried: r.providersTried || [], fetchedAt: r.fetchedAt, count: r.matches.length,
+      matches: r.matches, analyses, signals,
+      note: r.error ? "Sin datos en vivo ahora: subí una captura para analizar." : "Datos deportivos públicos. Las cuotas finas (ganador, escalera de puntos) vienen de tu captura.",
+      disclaimer: "Esto analiza y recomienda. No apuesta ni opera en ninguna casa de apuestas."
+    });
+  } catch (e) {
+    res.json({ ok: false, matches: [], analyses: [], signals: [], error: String(e && e.message || e).slice(0, 160), note: "Usá una captura mientras tanto." });
+  }
 });
 
 app.post("/api/assistant", (req, res) => {

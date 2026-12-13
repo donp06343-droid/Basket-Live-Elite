@@ -21,7 +21,7 @@
 (function (root) {
   'use strict';
 
-  const VERSION = '1.0';
+  const VERSION = '1.1';
 
   /** Esquema de salida (documentación viva; también lo usa normalizeResult). */
   const READER_SCHEMA = {
@@ -36,11 +36,13 @@
       status: "'live' | 'prematch' | 'finished' | 'unknown'",
       home: '{ name, truncated }', away: '{ name, truncated }',
       score: '{ home, away } | null',
-      clock: '{ period, periodLabel, clock, elapsedMin } (campos null si la captura no los muestra)',
+      clock: '{ period, periodLabel, clock, minute, elapsed (min jugados, si la app lo muestra), halftime } (campos null si la captura no los muestra)',
+      periodScores: '[[local, visitante], …] por período (p. ej. "(29-23, 26-24, 9-11)") | null',
       format: '{ periods, periodLength, label } | null',
       startTime: 'string ISO local | null',
-      markets: [{ type: "'moneyline'|'1x2'|'double_chance'|'total'|'spread'|'btts'|'other'", name: 'string',
-        line: 'number | null', special: 'boolean', selections: [{ key: 'home|away|draw|over|under|1X|12|X2|yes|no|other', label: 'string', odds: 'number', trend: "'up'|'down'|null" }] }],
+      markets: [{ type: "'moneyline'|'1x2'|'double_chance'|'total'|'team_total'|'spread'|'btts'|'other'", name: 'string',
+        team: "'home'|'away' (solo team_total)", regulation: 'boolean (1X2 sin prórroga)',
+        line: 'number | null', special: 'boolean', selections: [{ key: 'home|away|draw|over|under|1X|12|X2|yes|no|other', label: 'string', odds: 'number', trend: "'up'|'down'|null", line: 'number?', atLeast: 'boolean? (línea "N o más")', locked: 'boolean? (cuota suspendida)' }] }],
       confidence: 'number 0-1', warnings: ['string']
     }],
     warnings: ['string']
@@ -160,6 +162,8 @@
     if (/^(2x|x2)$/.test(s)) return { key: 'X2' };
     if (/^(si|yes)$/.test(s)) return { key: 'yes' };
     if (/^no$/.test(s)) return { key: 'no' };
+    // escalera de puntos de un equipo: "(102) puntos o más - Sí" / "… - No"
+    if ((m = s.match(/^\(?\s*(\d{1,3}(?:[.,]\d)?)\s*\)?\s*(?:puntos|pts|goles)?\s*o\s*mas\s*[-–:]?\s*(si|no)$/))) return { key: m[2] === 'si' ? 'over' : 'under', line: parseFloat(m[1].replace(',', '.')), atLeast: true };
     if ((m = s.match(/^(mas de|mas|over|o)\s*\(?\s*([\d.,]+)\s*\)?$/))) return { key: 'over', line: parseFloat(m[2].replace(',', '.')) };
     if ((m = s.match(/^(menos de|menos|under|u)\s*\(?\s*([\d.,]+)\s*\)?$/))) return { key: 'under', line: parseFloat(m[2].replace(',', '.')) };
     if ((m = s.match(/^([gw]?[12])\s*\(\s*([+-]?[\d.,]+)\s*\)$/))) return { key: /2/.test(m[1]) ? 'away' : 'home', line: parseFloat(m[2].replace(',', '.')) };
@@ -173,23 +177,29 @@
     if (/doble oportunidad|double chance/.test(s)) return { type: 'double_chance', special };
     if (/ambos equipos|both teams|btts/.test(s)) return { type: 'btts', special };
     if (/h[a]ndicap|spread|linea de puntos/.test(s)) return { type: 'spread', special };
-    if (/^1x2|resultado final|match result/.test(s.trim())) return { type: '1x2', special };
+    if (/equipo\s*[12]\s*anotara|anotara n puntos|puntos del equipo|team total|total del equipo|total de [a-z]+ (local|visitante)/.test(s)) {
+      const tm = s.match(/equipo\s*([12])/);
+      return { type: 'team_total', special, team: tm ? (tm[1] === '1' ? 'home' : 'away') : (/visitante/.test(s) ? 'away' : /local/.test(s) ? 'home' : null) };
+    }
+    if (/^1x2|resultado final|match result/.test(s.trim())) return { type: '1x2', special, regulation: /reglamentario|tiempo regular|regular time|sin prorroga/.test(s) };
     if (/total|mas\/menos|over|under|puntos totales/.test(s)) return { type: 'total', special };
     if (/victorias|ganador|moneyline|money line|to win|ganar el partido|resultado/.test(s)) return { type: 'moneyline', special };
     return { type: 'other', special };
   }
 
-  const MARKET_TITLE_RE = /victorias del equipo|ganador|moneyline|money line|^total|h[aá]ndicap|^1x2|doble oportunidad|ambos equipos|resultado|spread/i;
+  const MARKET_TITLE_RE = /victorias del equipo|ganador|moneyline|money line|^total|h[aá]ndicap|^1x2|doble oportunidad|ambos equipos|resultado|spread|equipo\s*[12]\s*anotar|anotar[aá] n puntos|team total/i;
   /** Título de mercado, tolerando motores que pegan las palabras ("Victoriasdelequipo"). */
-  const isMarketTitle = text => MARKET_TITLE_RE.test(text) || /victoriasdelequipo|dobleoportunidad|ambosequipos|^total|^handicap/.test(lower(text).replace(/\s+/g, ''));
+  const isMarketTitle = text => MARKET_TITLE_RE.test(text) || /victoriasdelequipo|dobleoportunidad|ambosequipos|^total|^handicap|equipo[12]anotara/.test(lower(text).replace(/\s+/g, ''));
 
   /** Detecta deporte con pistas de texto + magnitud de los marcadores. */
   function detectSport(allText, scores) {
     const s = lower(allText);
-    if (/futbol|soccer|liga profesional|premier league|laliga|serie a|1x2|doble oportunidad|ambos equipos anotaran/.test(s)) return 'soccer';
-    if (/baloncesto|basquet|basket|nba|ncaa|euroliga|euroleague|acb|liga nacional|[24]\s*x\s*(10|12|20)(?!\d)|cuarto|quarter/.test(s)) return 'basketball';
-    if (/tenis|tennis|\bset\b/.test(s)) return 'tennis';
-    if (scores.some(([a, b]) => a + b > 20)) return 'basketball';
+    // El básquet también usa "1X2" y "ganador", así que sus pistas propias van primero.
+    if (/baloncesto|basquet|basket|\bnba\b|\bncaa\b|euroliga|euroleague|\bacb\b|liga nacional|[24]\s*x\s*(10|12|20)(?!\d)|cuarto|quarter|prorroga|anotara\s*n?\s*puntos|puntos o mas/.test(s)) return 'basketball';
+    if (/futbol|f[uú]tbol|soccer|liga profesional|premier league|laliga|serie a|bundesliga|champions|libertadores|doble oportunidad|ambos equipos anotar|goles|corner|tarjeta/.test(s)) return 'soccer';
+    if (/tenis|tennis|\bset\b|aces?\b/.test(s)) return 'tennis';
+    if (scores.some(([a, b]) => a + b > 20)) return 'basketball'; // marcadores altos → casi siempre básquet
+    if (/\b1x2\b|resultado final/.test(s)) return 'soccer'; // 1X2 sin otras pistas: por defecto fútbol
     return 'unknown';
   }
 
@@ -199,7 +209,7 @@
     const out = { format: null, period: null, live: /en directo|en vivo|live|directo/.test(s) };
     const f = s.match(/(?<!\d)([24])\s*x\s*(10|12|20|45)(?!\d)/);
     if (f) out.format = { periods: +f[1], periodLength: +f[2], label: `${f[1]}x${f[2]}` };
-    const p = s.match(/incluida[,.]?\s*([1-4])\b/) || s.match(/\b([1-4])\s*(?:er|do|ro|to|º|ª)?\s*(?:mitad|tiempo|cuarto|periodo|half|quarter|qtr)\b/) || s.match(/\bq\s*([1-4])\b/);
+    const p = s.match(/incluida[,.]?\s*([1-4])\b/) || s.match(/\b([1-4])\s*\.?\s*(?:er|do|ro|to|º|ª|°)?\s*(?:mitad|tiempo|cuarto|periodo|half|quarter|qtr)\b/) || s.match(/\bq\s*([1-4])\b/);
     if (p) out.period = +p[1];
     if (/\b(ot|prorroga en juego|tiempo extra)\b/.test(s) && !/prorroga incluida/.test(s)) out.period = out.period || 5;
     if (/descanso|half ?time|\bht\b|entretiempo/.test(s)) out.halftime = true;
@@ -290,6 +300,22 @@
       const glued = o && tokens.some(u => u !== t && Math.abs(cy(u) - cy(t)) < th(t) * 0.5 && u.bbox.x0 >= t.bbox.x1 - 2 && u.bbox.x0 - t.bbox.x1 < th(t) * 1.2 && letters(u.text) >= 3);
       if (o && !glued) oddsToks.push({ ...t, ...o }); else other.push(t);
     }
+    // cuotas enteras ("12", "17"): solo si justo arriba hay una etiqueta de selección legible
+    for (const t of [...other]) {
+      if (!/^\d{1,3}$/.test(t.text) || +t.text < 2) continue;
+      const above = other.filter(u => u !== t && u.bbox.y1 <= t.bbox.y0 + unit * 0.2 && t.bbox.y0 - u.bbox.y1 < unit * 2.2 && Math.abs(cx(u) - cx(t)) < unit * 6);
+      const nearestY = above.length ? Math.max(...above.map(u => u.bbox.y1)) : null;
+      const lab = above.filter(u => Math.abs(u.bbox.y1 - nearestY) < unit * 0.8).sort((a, b) => a.bbox.x0 - b.bbox.x0);
+      if (lab.length && parseLabel(lab.map(u => u.text).join(' '))) { other.splice(other.indexOf(t), 1); oddsToks.push({ ...t, odds: +t.text, trend: null }); }
+    }
+    // flecha ▼ que el OCR lee como "y"/"v" suelta a la izquierda de la cuota; candado → suspendida
+    for (const o of oddsToks) {
+      const left = other.find(u => Math.abs(cy(u) - cy(o)) < th(o) * 0.6 && u.bbox.x1 <= o.bbox.x0 + 2 && o.bbox.x0 - u.bbox.x1 < unit * 0.9);
+      if (left && /^[yvV▼]$/.test(left.text) && !o.trend) o.trend = 'down';
+      if (left && /^[a▲4]$/.test(left.text) && !o.trend) o.trend = 'up';
+      if (left && /^[🔒&@8B]$/.test(left.text) && o.odds <= 1.02) o.locked = true;
+      if (o.odds <= 1.011) o.locked = true; // 1.01: la casa la muestra como suspendida o sin valor real
+    }
     const lines = groupLines(other);
     const used = new Set();
     // 1) etiqueta de cada cuota: tokens justo arriba con solapamiento horizontal
@@ -323,7 +349,7 @@
     for (const g of groups.values()) {
       // quitar contadores "(18)" e íconos al final que el OCR lee como letras sueltas ("O N N")
       const name = g.title ? g.title.title.replace(/(\s+([A-Z]|[^A-Za-z0-9À-ÿ()]+))+\s*$/, '').replace(/\s*\(\d+\)\s*$/, '').trim() : (opts.defaultTitle || 'Mercado');
-      let { type, special } = marketTypeFromTitle(name);
+      let { type, special, team, regulation } = marketTypeFromTitle(name);
       if (type === 'other' && opts.defaultType) type = opts.defaultType;
       const sameRow = (a, b) => Math.abs(cy(a.o) - cy(b.o)) < unit * 0.7;
       const cellsSorted = g.cells.sort((a, b) => sameRow(a, b) ? a.o.bbox.x0 - b.o.bbox.x0 : a.o.bbox.y0 - b.o.bbox.y0);
@@ -342,10 +368,16 @@
         const ocrNoise = /^[6G][1-2il|]$/.test(c.label.trim()) || !c.label;
       const sel = { key, label: ocrNoise ? defaultLabel(key) : c.label, odds: c.o.odds, trend: c.o.trend || null, conf: Math.round(c.o.conf * 100) / 100 };
         if (c.parsed && c.parsed.line != null) sel.line = c.parsed.line;
+        if (c.parsed && c.parsed.atLeast) sel.atLeast = true;
+        if (c.o.locked) sel.locked = true;
         return sel;
       });
       const lines = [...new Set(selections.map(s => s.line).filter(v => v != null))];
+      // escalera "N o más": sin etiquetas legibles, las cuotas vienen de a pares Sí / No
+      if (type === 'team_total' && selections.every(x => x.key === 'other') && selections.length % 2 === 0) selections.forEach((x, i) => { x.key = i % 2 === 0 ? 'over' : 'under'; x.label = i % 2 === 0 ? 'Sí' : 'No'; });
       const m = { type, name, line: lines.length === 1 ? lines[0] : null, special, selections };
+      if (type === 'team_total') m.team = team || null;
+      if (regulation) m.regulation = true;
       if (lines.length > 1) m.lines = lines.sort((a, b) => a - b);
       markets.push(m);
     }
@@ -423,6 +455,46 @@
     return `${fp.period}º período`;
   }
 
+  /** "(29-23, 26-24, 9-11)" → [[29,23],[26,24],[9,11]] */
+  function parsePeriodScores(text) {
+    const inner = String(text).match(/\(([^)]*)\)/);
+    if (!inner) return null;
+    const out = [];
+    for (const m of inner[1].matchAll(/(\d{1,3})\s*[-–:]\s*(\d{1,3})/g)) out.push([+m[1], +m[2]]);
+    return out.length ? out : null;
+  }
+
+  /**
+   * Algunas apps muestran "time elapsed: 28:54" (tiempo jugado) debajo del marcador. Ese
+   * "28:54" no es otro partido: es el reloj. Lo separamos de las anclas de marcador.
+   */
+  function splitElapsedClocks(anchors, lines) {
+    let elapsedClock = null;
+    // tokens de etiqueta de "tiempo transcurrido / jugado"
+    const labelToks = [];
+    for (const l of lines) for (const t of l.tokens) if (/elapsed|transcurrido|tiempo jugado|jugado|played/i.test(lower(t.text))) labelToks.push(t);
+    if (!labelToks.length) return { anchors, elapsedClock };
+    // Cada etiqueta se ata a UN solo marcador: el más cercano con away < 60. Así, cuando el
+    // agrupado por renglón junta el marcador (arriba) y el reloj (abajo) en una misma línea,
+    // no se descartan ambos: solo el que la etiqueta tiene al lado.
+    const stripped = new Set();
+    for (const lab of labelToks) {
+      const lx = cx(lab), ly = cy(lab);
+      let best = null, bd = Infinity;
+      for (const a of anchors) { if (a.away >= 60) continue; const d = Math.hypot(cx(a) - lx, cy(a) - ly); if (d < bd) { bd = d; best = a; } }
+      const h = best ? th(best) : 20;
+      if (best && bd < h * 4.5) { stripped.add(best); if (!elapsedClock) elapsedClock = { mm: best.home, ss: best.away, minutes: Math.round((best.home + best.away / 60) * 100) / 100 }; }
+    }
+    const keep = anchors.filter(a => !stripped.has(a));
+    // nunca vaciar la lista: si se quitaron todas, el marcador real suele ser el de mayor total
+    if (!keep.length && anchors.length) {
+      const sc = [...anchors].sort((x, y) => (y.home + y.away) - (x.home + x.away))[0];
+      if (elapsedClock && elapsedClock.mm === sc.home && elapsedClock.ss === sc.away) elapsedClock = null;
+      return { anchors: [sc], elapsedClock };
+    }
+    return { anchors: keep, elapsedClock };
+  }
+
   // ----------------------------------------------------- layout "detail"
   function parseDetail(lines, tokens, anchor, ctx) {
     const warnings = [];
@@ -440,8 +512,19 @@
     const markets = extractMarkets(below, { unit: Math.max(14, median(tokens.map(th)) || 20), requireTitle: true });
     // reloj y período (solo en la franja del evento, no en la barra de estado)
     const eventText = tokens.filter(t => t.bbox.y0 > anchor.bbox.y0 - h * 8 && t.bbox.y1 < anchor.bbox.y1 + h * 6).map(t => t.text).join(' ');
-    const fp = parseFormatAndPeriod(eventText);
-    const clk = anchor.kind === 'score' ? parseClock(tokens.filter(t => Math.abs(cy(t) - cy(anchor)) < h * 3 && !anchor.tokens.includes(t)).map(t => t.text).join(' ')) : null;
+    // renglón de estado con marcadores por período: "4x12 Prórroga incluida, 3.er cuarto, (29-23, 26-24, 9-11)"
+    const firstTitleY = Math.min(...lines.filter(l => l.cy > anchor.bbox.y1 && isMarketTitle(l.text)).map(l => l.y0), Infinity);
+    const statusLine = lines.find(l => l.cy > anchor.bbox.y1 && l.cy < firstTitleY && /\(\s*\d{1,3}\s*[-–:]\s*\d{1,3}/.test(l.text));
+    const fp = parseFormatAndPeriod(statusLine ? statusLine.text : eventText);
+    if (!fp.format) fp.format = parseFormatAndPeriod(eventText).format;
+    if (!fp.period) fp.period = parseFormatAndPeriod(eventText).period;
+    const periodScores = statusLine ? parsePeriodScores(statusLine.text) : null;
+    const clk = ctx.elapsedClock ? null : anchor.kind === 'score' ? parseClock(tokens.filter(t => Math.abs(cy(t) - cy(anchor)) < h * 3 && !anchor.tokens.includes(t)).map(t => t.text).join(' ')) : null;
+    if (periodScores && anchor.kind === 'score') {
+      const sh = periodScores.reduce((a, p) => a + p[0], 0), sa = periodScores.reduce((a, p) => a + p[1], 0);
+      if (sh !== anchor.home || sa !== anchor.away) warnings.push(`Los parciales (${sh}-${sa}) no suman el marcador ${anchor.home}-${anchor.away}: revisá la lectura.`);
+      if (!fp.period) fp.period = periodScores.length;
+    }
     const status = anchor.kind === 'vs' ? 'prematch' : fp.finished ? 'finished' : 'live';
     if (!home || !away) warnings.push('No se leyó el nombre de algún equipo.');
     if (!markets.length) warnings.push('No se encontraron cuotas en la captura.');
@@ -452,8 +535,8 @@
       sport: ctx.sport, league: ctx.league, status,
       home: home || { name: 'Local', truncated: false }, away: away || { name: 'Visitante', truncated: false },
       score: anchor.kind === 'score' ? { home: anchor.home, away: anchor.away } : null,
-      clock: { period: fp.period, periodLabel: periodLabel(fp, ctx.sport), clock: clk && clk.clock, minute: clk && clk.minute, halftime: !!fp.halftime },
-      format: fp.format, startTime, markets,
+      clock: { period: fp.period, periodLabel: periodLabel(fp, ctx.sport), clock: clk && clk.clock, minute: clk && clk.minute, elapsed: ctx.elapsedClock ? ctx.elapsedClock.minutes : null, halftime: !!fp.halftime },
+      periodScores, format: fp.format, startTime, markets,
       confidence: Math.round(clamp(fieldConf.reduce((s, x) => s + x, 0) / fieldConf.length, 0, 1) * 100) / 100,
       warnings
     };
@@ -544,7 +627,12 @@
         m.warnings = m.warnings.filter(w => !/no se leyeron todas las etiquetas/.test(w) || !w.includes(mk.name));
       }
       if (!m.format && twin.format) m.format = twin.format;
-      if (m.clock && !m.clock.period && twin.clock && twin.clock.period) m.clock = twin.clock;
+      if (!m.periodScores && twin.periodScores) m.periodScores = twin.periodScores;
+      if (m.clock && twin.clock) {
+        if (!m.clock.period && twin.clock.period) m.clock = { ...twin.clock, ...m.clock, period: twin.clock.period, periodLabel: m.clock.periodLabel || twin.clock.periodLabel };
+        if (m.clock.elapsed == null && twin.clock.elapsed != null) m.clock.elapsed = twin.clock.elapsed;
+        if (m.clock.clock == null && twin.clock.clock) m.clock.clock = twin.clock.clock;
+      }
     }
     // partidos que solo encontró b (evitando duplicados por marcador + nombre)
     for (const n of b.matches) if (!used.has(n) && !a.matches.some(m => sameName(m.home.name, n.home.name) && sameName(m.away.name, n.away.name))) a.matches.push({ ...n, warnings: [...(n.warnings || []), 'Encontrado solo en la segunda pasada de OCR: revisá el marcador.'] });
@@ -563,11 +651,12 @@
     const height = opts.height || Math.max(1, ...tk.map(t => t.bbox.y1));
     const lines = groupLines(tk);
     const allText = lines.map(l => l.text).join('\n');
-    const anchors = findScoreAnchors(lines);
+    const split = splitElapsedClocks(findScoreAnchors(lines), lines);
+    const anchors = split.anchors;
     const vs = findVsAnchor(lines);
     const league = detectLeague(lines, height);
     const sport = detectSport(allText, anchors.map(a => [a.home, a.away]));
-    const ctx = { width, height, league, sport };
+    const ctx = { width, height, league, sport, elapsedClock: split.elapsedClock };
     let res, layout;
     if (anchors.length >= 2) { layout = 'list'; res = parseList(lines, tk, anchors, ctx); }
     else if (anchors.length === 1 || vs) { layout = 'detail'; res = parseDetail(lines, tk, anchors[0] || vs, ctx); }
