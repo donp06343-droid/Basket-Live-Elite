@@ -1,7 +1,7 @@
 (function(){
 const $=id=>document.getElementById(id);
 const keys=['fga','fgm','3pa','3pm','fta','ftm','orb','drb','tov','ast','stl','blk'];
-function esc(s){return String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
+function esc(s){return String(s??'').replace(/&/g,'&').replace(/</g,'<').replace(/>/g,'>').replace(/"/g,'"');}
 function num(id){const v=Number($(id)?.value);return Number.isFinite(v)?v:0;}
 function ars(n){try{return new Intl.NumberFormat('es-AR',{style:'currency',currency:'ARS',maximumFractionDigits:0}).format(n);}catch{return '$ '+Math.round(n);}}
 function elapsed(){const pl=num('periodLength')||10;const per=String($('period')?.value||'1');const clock=String($('clock')?.value||'10:00');const [mm,ss]=(clock.match(/^(\d{1,2}):(\d{2})$/)||['0','10','0']).slice(1).map(Number);const left=mm+ss/60;const p=per==='OT'?4:Math.max(1,Math.min(4,+per||1));return (p-1)*pl+(pl-Math.min(pl,Math.max(0,left)));}
@@ -139,7 +139,22 @@ async function refreshAssistant(){
     if(!r.ok)return;const d=await r.json();if(d.ok&&d.tips&&d.tips.length){const merged=[...new Set([...local,...d.tips])];box.innerHTML='<ul style="margin:0;padding-left:18px">'+merged.map(t=>'<li>'+esc(t)+'</li>').join('')+'</ul>';}
   }catch(e){}
 }
-document.querySelectorAll('.tab').forEach(btn=>btn.onclick=()=>{document.querySelectorAll('.tab').forEach(b=>b.classList.remove('active'));document.querySelectorAll('.panel').forEach(p=>p.classList.remove('active'));btn.classList.add('active');const p=$(btn.dataset.tab);if(p)p.classList.add('active');});
+// Navegación simplificada: 4 tabs principales + sub-vistas en "Más"
+document.querySelectorAll('.tab').forEach(btn=>btn.onclick=()=>{
+  document.querySelectorAll('.tab').forEach(b=>b.classList.remove('active'));
+  document.querySelectorAll('.panel').forEach(p=>p.classList.remove('active'));
+  btn.classList.add('active');
+  const p=$(btn.dataset.tab);if(p)p.classList.add('active');
+  if(btn.dataset.tab!=='more'){
+    ['kelly','history','video','capture','server'].forEach(id=>{const el=$(id);if(el)el.classList.add('hidden');});
+  }
+});
+document.querySelectorAll('[data-goto]').forEach(btn=>{
+  btn.onclick=()=>{
+    const id=btn.dataset.goto;
+    ['kelly','history','video','capture','server'].forEach(x=>{const el=$(x);if(el)el.classList.toggle('hidden',x!==id);});
+  };
+});
 function calculate(){const a=num('ptsA'),b=num('ptsB'),el=elapsed();const box=$('summary');if(box)box.innerHTML=`<h2>Resumen</h2><p><b>${esc($('teamA')?.value||'A')}</b> ${a} – ${b} <b>${esc($('teamB')?.value||'B')}</b> · ${el.toFixed(1)}' jugados</p>`;try{runModel();}catch(e){}}
 if($('calc'))$('calc').onclick=calculate;if($('calc2'))$('calc2').onclick=calculate;
 function parseOcrText(text){
@@ -220,7 +235,7 @@ if($('applyOCR'))$('applyOCR').onclick=()=>{
   if($('ocrTeamA')?.value)$('teamA').value=$('ocrTeamA').value;if($('ocrTeamB')?.value)$('teamB').value=$('ocrTeamB').value;
   if($('ocrPtsA')?.value)$('ptsA').value=$('ocrPtsA').value;if($('ocrPtsB')?.value)$('ptsB').value=$('ocrPtsB').value;
   if($('ocrPeriod')?.value)$('period').value=$('ocrPeriod').value;if($('ocrClock')?.value)$('clock').value=$('ocrClock').value;
-  calculate();document.querySelector('[data-tab="analysis"]')?.click();
+  calculate();document.querySelector('[data-tab="game"]')?.click();
 };
 if($('btnLiveScores'))$('btnLiveScores').onclick=async()=>{const box=$('liveScoresBox');if(box)box.textContent='Buscando…';
   try{const r=await fetch('/api/live-scores?teamA='+encodeURIComponent($('teamA')?.value||'')+'&teamB='+encodeURIComponent($('teamB')?.value||''));const d=await r.json();
