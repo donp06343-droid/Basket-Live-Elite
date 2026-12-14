@@ -29,12 +29,12 @@
   function panelHTML() {
     return `
     <div class="card">
-      <h2>🎯 Señales <span class="muted" style="font-weight:500;font-size:.8rem">una tarjeta por partido que vale la pena</span></h2>
+      <h2>🎯 Señales</h2>
       <p class="muted" style="margin:.2rem 0 .6rem">Análisis y aviso. La app no apuesta ni entra a ninguna casa de apuestas.</p>
       <div class="actions" style="align-items:center">
         <label>Deporte <select id="sigSport">${SPORTS.map(s => `<option value="${s[0]}">${s[1]}</option>`).join('')}</select></label>
         <label>Bankroll <input id="sigBank" type="number" min="0" step="1000" value="100000" style="width:120px"></label>
-        <button id="sigGo">Buscar señales</button>
+        <button id="sigGo" class="primary">Buscar señales</button>
       </div>
       <div class="actions" style="align-items:center">
         <label title="Valor esperado mínimo para mostrar un partido">EV mínimo <input id="sigMinEv" type="number" min="0" max="0.5" step="0.01" value="0.06" style="width:80px"></label>
@@ -58,7 +58,7 @@
       box.innerHTML = `<div class="lp-tag no" style="display:inline-block;margin-bottom:6px">Sin señales ahora</div>
         <p class="muted">Ningún partido en vivo pasa el filtro estricto (EV y confianza) en este momento. Esto es normal: casi nunca hay valor claro, y preservar el bankroll es ganar.</p>
         <p class="muted">${feed.note || ''} Las cuotas finas (ganador, escalera de puntos) se leen mejor de una captura: subí una en <b>Lector Pro</b> para un informe completo.</p>
-        <button id="sigToLector">Ir a Lector Pro</button>`;
+        <button id="sigToLector" class="primary">Ir a Lector Pro</button>`;
       const b = $('sigToLector'); if (b) b.onclick = () => document.querySelector('[data-tab="lector"]') && document.querySelector('[data-tab="lector"]').click();
       return;
     }
@@ -79,7 +79,7 @@
         ${a.prediction ? `<p class="muted" style="margin:.3rem 0">${a.prediction}</p>` : ''}
         <div class="actions" style="margin-top:8px">
           <button id="sigSkip">Saltar</button>
-          <button id="sigTrack" style="background:#065f46;color:#a7f3d0">Seguir en vivo</button>
+          <button id="sigTrack" class="success">Seguir en vivo</button>
           <button id="sigDetail">Ver informe</button>
         </div>
         <div id="sigDetailBox"></div>
@@ -145,7 +145,7 @@
   }
 
   function mount() {
-    const panel = $('senales'); if (!panel || panel.dataset.ready) return;
+    const panel = $('senalesBody') || $('senales'); if (!panel || panel.dataset.ready) return;
     panel.innerHTML = panelHTML(); panel.dataset.ready = '1';
     $('sigGo').onclick = search;
     $('sigRefresh').onclick = renderTracked;
@@ -158,6 +158,8 @@
     if (b) { setTimeout(mount, 0); if (!timer) timer = setInterval(() => { if ($('senales') && $('senales').classList.contains('active')) renderTracked(); }, 30000); }
   });
   if (document.readyState !== 'loading') { if ($('senales') && $('senales').classList.contains('active')) mount(); }
+  // auto-mount on load since Señales is now the default home
+  setTimeout(mount, 50);
 
   window.BLE_Signals = { mount, search, renderTracked };
 })();
