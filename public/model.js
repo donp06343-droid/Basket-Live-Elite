@@ -1,4 +1,4 @@
-/* Basket Live Elite v2.8 — pronóstico profesional + moneyline live
+/* Basket Live Elite v2.9 — filtros más permisivos + predicciones más accionables
    Navegador: window.BLM · Node: module.exports */
 (function (root) {
   const Phi = x => {
@@ -117,9 +117,9 @@
       bullets.push(`Mercado: A ${(mkA * 100).toFixed(1)}% @ ${Number(oA).toFixed(2)} · B ${((1 - mkA) * 100).toFixed(1)}% @ ${Number(oB).toFixed(2)}`);
       bullets.push(`Edge A ${edgeA >= 0 ? '+' : ''}${(edgeA * 100).toFixed(1)} pp · EV ${(evA * 100).toFixed(1)}% · Edge B ${edgeB >= 0 ? '+' : ''}${(edgeB * 100).toFixed(1)} pp · EV ${(evB * 100).toFixed(1)}%`);
       let pick = 'HOLD moneyline';
-      if (evA >= 0.05 && edgeA >= 0.035 && oA >= 1.25) pick = `Inclinación: Gana A (${nameA})`;
-      else if (evB >= 0.05 && edgeB >= 0.035 && oB >= 1.25) pick = `Inclinación: Gana B (${nameB})`;
-      else if (Math.max(evA, evB) < 0.02) pick = 'Sin valor ML · total o pasar';
+      if (evA >= 0.03 && edgeA >= 0.02 && oA >= 1.15) pick = `Inclinación: Gana A (${nameA})`;
+      else if (evB >= 0.03 && edgeB >= 0.02 && oB >= 1.15) pick = `Inclinación: Gana B (${nameB})`;
+      else if (Math.max(evA, evB) < 0.01) pick = 'Sin valor ML · total o pasar';
       bullets.push(pick);
       if (rem <= 6 && Math.abs(diff) <= 5) bullets.push('Cierre igualado: varianza alta en ML.');
       if (rem <= 4 && Math.abs(diff) >= 10) bullets.push('ML casi cerrado; poco valor salvo cuota extrema.');
@@ -135,7 +135,7 @@
     const el = Math.max(0, Number(d.elapsed) || 0);
     const ptsA = Number(d.ptsA) || 0, ptsB = Number(d.ptsB) || 0, pts = ptsA + ptsB;
     const rem = Math.max(G - el, 0), diff = ptsA - ptsB;
-    const out = { G, rem, el, pts, diff, ptsA, ptsB, cands: [], lines: [], blockers: [], report: [], action: 'HOLD', actionReason: '', riskLevel: 'medio', version: '2.8' };
+    const out = { G, rem, el, pts, diff, ptsA, ptsB, cands: [], lines: [], blockers: [], report: [], action: 'HOLD', actionReason: '', riskLevel: 'medio', version: '2.9' };
     const m = out.m = project({ pts, elapsed: el, G, line: inp.line, pre: inp.pre });
     const mom = out.momentum = momentum({ elapsed: el, rem, diff, G }, m);
     const sc = out.scenarios = scenarios(m, pts, inp.line);
@@ -184,24 +184,24 @@
       out.cands.push({ name: 'Gana A', odds: inp.oA, p: pA, pp: 0, pm: mkA, ev: evOf(pA, 0, inp.oA), side: 'A' });
       out.cands.push({ name: 'Gana B', odds: inp.oB, p: 1 - pA, pp: 0, pm: 1 - mkA, ev: evOf(1 - pA, 0, inp.oB), side: 'B' });
     }
-    if (el < 8) out.blockers.push("pocos minutos (<8')");
+    if (el < 5) out.blockers.push("muy pocos minutos (<5')");
     out.cands.forEach(c => {
       c.edge = c.p - c.pm;
-      if (c.odds < 1.25) c.blocked = 'cuota corta';
-      if (c.ev < 0.05) c.blocked = (c.blocked ? c.blocked + ' · ' : '') + 'EV bajo';
-      if (c.edge < 0.035) c.blocked = (c.blocked ? c.blocked + ' · ' : '') + 'edge bajo';
+      if (c.odds < 1.12) c.blocked = 'cuota muy corta';
+      if (c.ev < 0.025) c.blocked = (c.blocked ? c.blocked + ' · ' : '') + 'EV bajo';
+      if (c.edge < 0.015) c.blocked = (c.blocked ? c.blocked + ' · ' : '') + 'edge bajo';
     });
     const best = out.best = out.cands.filter(c => !c.blocked).sort((a, b) => b.ev - a.ev)[0] || null;
-    const kf = inp.kf != null ? inp.kf : 0.25, maxStake = inp.maxStakePct != null ? inp.maxStakePct : 0.025;
+    const kf = inp.kf != null ? inp.kf : 0.3, maxStake = inp.maxStakePct != null ? inp.maxStakePct : 0.04;
     if (best) { const b = best.odds - 1; out.stakePct = clamp((best.p - (1 - best.p) / b) * kf, 0, maxStake); } else out.stakePct = 0;
     if (!out.cands.length) { out.action = 'HOLD'; out.actionReason = 'sin cuotas · pronóstico puro'; }
-    else if (!best) { out.action = 'NO_ENTER'; out.actionReason = out.blockers.length ? out.blockers.join(', ') : 'sin edge'; out.riskLevel = 'bajo'; }
-    else if (best.ev >= 0.07) { out.action = 'ENTER'; out.actionReason = `EV ${(best.ev * 100).toFixed(1)}% · ${best.name}`; }
-    else { out.action = 'HOLD'; out.actionReason = `EV marginal ${(best.ev * 100).toFixed(1)}%`; }
+    else if (!best) { out.action = 'NO_ENTER'; out.actionReason = out.blockers.length ? out.blockers.join(', ') : 'sin edge suficiente'; out.riskLevel = 'bajo'; }
+    else if (best.ev >= 0.035) { out.action = 'ENTER'; out.actionReason = `EV ${(best.ev * 100).toFixed(1)}% · ${best.name}`; }
+    else { out.action = 'HOLD'; out.actionReason = `EV marginal ${(best.ev * 100).toFixed(1)}% · posible valor`; }
     if (prev && prev.best && prev.action === 'ENTER') {
-      const edgeGone = !best || best.ev < 0.02;
-      const leadAgainst = (prev.best.side === 'A' && diff < -6) || (prev.best.side === 'B' && diff > 6) ||
-        (prev.best.side === 'Over' && m.proj < (inp.line || 0) - 5) || (prev.best.side === 'Under' && m.proj > (inp.line || 0) + 5);
+      const edgeGone = !best || best.ev < 0.015;
+      const leadAgainst = (prev.best.side === 'A' && diff < -8) || (prev.best.side === 'B' && diff > 8) ||
+        (prev.best.side === 'Over' && m.proj < (inp.line || 0) - 6) || (prev.best.side === 'Under' && m.proj > (inp.line || 0) + 6);
       if (edgeGone || leadAgainst) { out.action = 'CASH_OUT'; out.actionReason = edgeGone ? 'edge ido · asegurar' : 'marcador en contra'; out.riskLevel = 'alto'; }
     }
     const tr = trend();
@@ -213,7 +213,7 @@
     const mktBullets = out.cands.length ? out.cands.map(c => `${c.name} @ ${c.odds.toFixed(2)} · P ${(c.p * 100).toFixed(1)}% · EV ${(c.ev * 100).toFixed(1)}%${c.blocked ? ' · BLOCK' : ''}`) : ['Sin cuotas'];
     if (best) mktBullets.push(`Mejor ${best.name} · stake ${(out.stakePct * 100).toFixed(2)}%`);
     out.report.push({ title: '6. Valor con cuotas', bullets: mktBullets });
-    out.report.push({ title: '7. Decisión', bullets: [`${out.action}: ${out.actionReason}`, `Riesgo ${out.riskLevel}`, 'Máx 2.5% bankroll / ¼ Kelly'] });
+    out.report.push({ title: '7. Decisión', bullets: [`${out.action}: ${out.actionReason}`, `Riesgo ${out.riskLevel}`, 'Máx 4% bankroll / 0.3 Kelly (más permisivo)'] });
     out.moneyline = buildMoneyline({ ptsA, ptsB, diff, el, rem, G, pWinAPure, mom, m, oA: inp.oA, oB: inp.oB, teamA: d.teamA, teamB: d.teamB, ctx: inp.ctx });
     if (out.moneyline.bullets.length) out.report.push({ title: '8. Moneyline en vivo', bullets: out.moneyline.bullets });
     out.hasOdds = out.cands.length > 0; out.projFinal = m.proj; out.rate = m.rate;
