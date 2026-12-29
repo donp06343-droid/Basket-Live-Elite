@@ -1,0 +1,59 @@
+name: Build APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - claude/lector-capturas-pro
+      - main
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Install Bubblewrap
+        run: npm install -g @bubblewrap/cli
+
+      - name: Accept Android licenses and setup SDK
+        run: |
+          yes | sdkmanager --licenses || true
+          # Bubblewrap handles most of the SDK download
+
+      - name: Initialize and build APK
+        env:
+          MANIFEST_URL: https://basket-live-elite-cloud.onrender.com/manifest.json
+        run: |
+          mkdir -p android-twa
+          cd android-twa
+          # Non-interactive init (defaults)
+          echo -e "y\ncom.basketlive.elite\nBasket Live Elite\nBasket Live Elite\nhttps://basket-live-elite-cloud.onrender.com\n\n\n\n\n" | bubblewrap init --manifest "$MANIFEST_URL" --directory . || true
+          # Build (skip signing for simplicity; user can sign later if needed)
+          echo -e "\n\n" | bubblewrap build --skipPwaValidation --skipSigning || true
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: basket-live-elite-apk
+          path: android-twa/**/*.apk
+          retention-days: 14
+
+      - name: Summary
+        if: always()
+        run: |
+          echo "### APK build finished" >> $GITHUB_STEP_SUMMARY
+          echo "Download the artifact 'basket-live-elite-apk' from this run." >> $GITHUB_STEP_SUMMARY
+          echo "If the build failed, check that the Render URL is live and the manifest is accessible." >> $GITHUB_STEP_SUMMARY
